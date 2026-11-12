@@ -51,9 +51,9 @@ def io_readlcmcoord(fname,metab=None,nucleus=None):
               ' Conc. = ']
     coord_lines=coord_text.split('\n')
     nlines=int(coord_lines[2].split()[0])
-    info_dict['names']=[eachlines.split()[3] for eachlines in coord_lines[4:4+nlines-1]]
-    info_dict['conc']=[float(eachlines.split()[0]) for eachlines in coord_lines[4:4+nlines-1]]
-    info_dict['SD_perc']=[int(eachlines.split()[1][:-1]) for eachlines in coord_lines[4:4+nlines-1]]
+    info_dict['names']=[eachlines.replace('+',' ').split()[3] for eachlines in coord_lines[4:4+nlines-1]]
+    info_dict['conc']=[float(eachlines.replace('+',' ').split()[0]) for eachlines in coord_lines[4:4+nlines-1]]
+    info_dict['SD_perc']=[int(eachlines.replace('+',' ').split()[1][:-1]) for eachlines in coord_lines[4:4+nlines-1]]
     info_dict['SNR']=int(coord_lines[4+nlines].split()[-1])
     tmpline=coord_lines[4+nlines]
     info_dict['FWHM']=float(tmpline[tmpline.index('=')+1:tmpline.index('ppm')])
@@ -395,15 +395,16 @@ def io_writelcm(infid,outfile,te=None,vol=8.0,tramp=1.0,doConj=True,isSeqacq=Fal
             f.write('\n bruker=T')
         if isSeqacq:
             f.write('\n seqacq=T')
-        #fmtdata='(2E14.5)'
-        fmtdata='(2E15.6)'
+        fmtdata='(2E14.5)'
+        #fmtdata='(2E15.6)'
         f.write("\n id='ANONYMOUS ', fmtdat='{:s}'".format(fmtdata))
         f.write('\n volume={:4.3e}'.format(vol))
         f.write('\n tramp={:3.2f}'.format(tramp))
         f.write('\n $END\n')
         for eachct in range(RF.shape[0]):
             # Space after ":" in string form deals with hanging negative signs
-            f.write('  {: 7.6e}  {: 7.6e}\n'.format(RF[eachct,0],RF[eachct,1]))
+            #f.write('  {: 7.6e}  {: 7.6e}\n'.format(RF[eachct,0],RF[eachct,1]))
+            f.write('  {:7.5e}  {:7.5e}\n'.format(RF[eachct,0],RF[eachct,1]))
     return RF
             
 def io_writelcmraw(indat,outfile,metab,comment='',doConj=True,isSeqacq=False):

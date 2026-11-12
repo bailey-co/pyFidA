@@ -1323,12 +1323,12 @@ def op_HSVDfit(indat,ppmlim=[0.2,4.2],Kinit=20,M=None,plot_bool=True):
     resids.fids=fid_resid
     if plot_bool:
         f1,ax1=plt.subplots(1,2)
-        ax1[0].plot(indat.ppm,indat.specs,label='Data')
-        ax1[0].plot(indat.ppm,(indat.specs-resids.specs),label='Water')
+        ax1[0].plot(indat.ppm,np.real(indat.specs),label='Data')
+        ax1[0].plot(indat.ppm,np.real(indat.specs-resids.specs),label='Water')
         ax1[0].set_xlabel('Freq')
         ax1[0].set_xlim([ax1[0].get_xlim()[1],ax1[0].get_xlim()[0]])
         ax1[0].set_title('Original Data Spectrum + Water Estimate')
-        ax1[1].plot(indat.ppm,resids.specs)
+        ax1[1].plot(indat.ppm,np.real(resids.specs))
         ax1[1].set_xlabel('Freq')
         ax1[1].set_xlim([ax1[1].get_xlim()[1],ax1[1].get_xlim()[0]])
         ax1[1].set_title('Water Suppressed Spectrum')
