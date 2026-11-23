@@ -719,6 +719,10 @@ def op_voigt_linbas(pars,ppm):
         corresponding to the x-values in ppm.
 
     """
+    # Note that, when used with op_peakFit without parameter bounds it is possible to get negative
+    # FWHM (for the same peak, fwhm_gauss and fwhm_lorentz are negative). Note also that I'm not
+    # sure these parameter names are accurate as the notes for scipy.special.voigt_profile talk
+    # about a convolution with a cauchy distribution.
     pars=list(pars) # In case parameters are entered as 2D numpy array
     if len(pars)<4:
         raise ValueError('ERROR: pars must have length of at least 4 for amplitude, fwhm_gauss, fwhm_lorentz and center frequency.')
