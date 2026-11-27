@@ -51,9 +51,12 @@ def io_readlcmcoord(fname,metab=None,nucleus=None):
               ' Conc. = ']
     coord_lines=coord_text.split('\n')
     nlines=int(coord_lines[2].split()[0])
-    info_dict['names']=[eachlines.replace('+',' ').split()[3] for eachlines in coord_lines[4:4+nlines-1]]
-    info_dict['conc']=[float(eachlines.replace('+',' ').split()[0]) for eachlines in coord_lines[4:4+nlines-1]]
-    info_dict['SD_perc']=[int(eachlines.replace('+',' ').split()[1][:-1]) for eachlines in coord_lines[4:4+nlines-1]]
+    #info_dict['names']=[eachlines.replace('+',' ').split()[3] for eachlines in coord_lines[4:4+nlines-1]]
+    #info_dict['conc']=[float(eachlines.replace('+',' ').split()[0]) for eachlines in coord_lines[4:4+nlines-1]]
+    #info_dict['SD_perc']=[int(eachlines.replace('+',' ').split()[1][:-1]) for eachlines in coord_lines[4:4+nlines-1]]
+    info_dict['names']=[eachlines[23:30].strip() for eachlines in coord_lines[4:4+nlines-1]]
+    info_dict['conc']=[float(eachlines[1:10].strip()) for eachlines in coord_lines[4:4+nlines-1]]
+    info_dict['SD_perc']=[int(eachlines[10:13].strip()) for eachlines in coord_lines[4:4+nlines-1]]
     info_dict['SNR']=int(coord_lines[4+nlines].split()[-1])
     tmpline=coord_lines[4+nlines]
     info_dict['FWHM']=float(tmpline[tmpline.index('=')+1:tmpline.index('ppm')])

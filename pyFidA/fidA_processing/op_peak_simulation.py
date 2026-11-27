@@ -85,7 +85,7 @@ def op_gaussianPeak(npts,sw,Bo,lw,ppm0,amp,nucleus='1H',center_freq_ppm=4.65):
     w0=(center_freq_ppm-ppm0)*txfreq*2*np.pi
     t=np.linspace(0,(npts-1)*dt,npts)
     fids=amp*np.exp(-(t)**2*(2/4*sigma**2))*np.exp(-1j*w0*t)#*1/np.sqrt(2*np.pi)
-    outdat=FID(fids,spectralwidth=sw,txfreq=txfreq*1e6,te=0,tr=0,sequence='simulated',dims=['t'],nucleus=nucleus,center_freq_ppm=center_freq_ppm)
+    outdat=FID(fids,spectralwidth=sw,txfreq=txfreq*1e6,te=0,tr=0,sequence='simulated',dims=['t'],nucleus=[nucleus],center_freq_ppm=center_freq_ppm)
     return outdat
 
 def op_lorentzianPeak(npts,sw,Bo,lw,ppm0,amp,nucleus='1H',center_freq_ppm=4.65):
@@ -131,7 +131,7 @@ def op_lorentzianPeak(npts,sw,Bo,lw,ppm0,amp,nucleus='1H',center_freq_ppm=4.65):
     w0=(center_freq_ppm-ppm0)*txfreq*2*np.pi
     t=np.linspace(0,npts*dt,npts)
     fids=amp*np.exp(-t/decay)*np.exp(-1j*w0*t)
-    outdat=FID(fids,spectralwidth=sw,txfreq=txfreq*1e6,te=0,tr=0,sequence='simulated',dims=['t'],nucleus=nucleus,center_freq_ppm=center_freq_ppm)
+    outdat=FID(fids,spectralwidth=sw,txfreq=txfreq*1e6,te=0,tr=0,sequence='simulated',dims=['t'],nucleus=[nucleus],center_freq_ppm=center_freq_ppm)
     return outdat
 
 def op_makeECArtifact(indat,A,tc):
