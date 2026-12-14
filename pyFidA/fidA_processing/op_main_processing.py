@@ -204,7 +204,56 @@ def op_addrcvrs(indat,phasept=0,mode='w',coilcombos=None):
 # and avoid duplicating code by ultimately calling op_alignScans for the 
 # alignment wherever possible.
 @alter_return_args
-def op_alignAllScans(inlist, tmax=None, ref='f', mode='fp',freq_range=None,initPars=None):
+def op_alignAllScans(inlist, tmax=None, ref='f', mode='fp',freq_range=None,initPars=None,amp_scale=True):
+    """
+    Register the list of 1D complex spectra in inlist to each other with 
+    frequency and/or phase adjustments.
+
+    Parameters
+    ----------
+    inlist : list of pyFidA.FID objects
+        Spectra for registration.
+    tmax : float, optional
+        Use fid information up to this time point, in seconds. The default is 
+        None, which will find the point where the SNR of the reference fid drops 
+        below 5.
+    ref : str, optional
+        Defines the reference spectrum:
+            'f' - align to the first input
+            'a' - align to the average of inputs
+        The default is 'f'.
+    mode : str, optional
+        Parameters to vary for registration:
+            'f' - frequency align only
+            'p' - phase align only
+            'fp' or 'pf' - frequency and phase align
+        The default is 'fp'.
+    freq_range : 2-element list, optional
+        Frequency region to include in the fit in the form [ppmmin,ppmmax]. 
+        Note that the fit is done in the time domain but these limits will
+        adjust the data using op_freqrange to fit the relevant range. The 
+        default is None, which uses the full frequency range.
+    initPars : list, optional
+        Initial frequency and/or phase values (depends on mode) to use in the 
+        fit. The default is None, which will use zeros for all fit parameters.
+    amp_scale : boolean, optional
+        Determines whether to use max(abs(infid)) to scale amplitudes for each
+        average before registration. Matlab fid-A does not have ths parameter
+        and does amplitude scaling in op_alignAllScans but does not do 
+        amplitude scaling in op_alignAllScans_fd. Here, there is the option to 
+        do it or not for both functions. The default is True.
+
+    Returns
+    -------
+    outlist : list of pyFidA.FID objects
+        Output spectra from inlist after frequency and/or phase adjustment to 
+        register to the reference spectrum.
+    phlist : list of floats
+        List of phase shifts, in degrees, used for alignment.
+    frqlist : list of floats
+        List of frequency shifts, in Hz, used for alignment
+
+    """
     # Make sure input is a list of length 2 or greater
     if not isinstance(inlist,list) or len(inlist)<2:
         TypeError('ERROR: The input must be a list of two or more MRS datasets in pyFidA.FID object form. ABORTING!!')
@@ -215,6 +264,14 @@ def op_alignAllScans(inlist, tmax=None, ref='f', mode='fp',freq_range=None,initP
         inref=sum(inlist,start=inlist[0]*0)/len(inlist) # you have to provide a start value for sum of type FID.
     else:
         ValueError('ERROR: Reference spectrum type not recognized. Must be either "f" or "a".')
+    if tmax is None:
+        sig=np.abs(inref.fids)
+        noise=np.std(np.real(inref.fids[:np.ceil(0.75*inref.sz[0])]),axis=0)
+        tmaxpt=np.flatnonzero(sig/noise>5)[-1]
+        tmax=inref.t[tmaxpt]
+        print('tmax = {:.2e} ms'.format(tmax*1000))
+    # This amplitude scaling is in the original Matlab code but not sure it
+    # always makes sense so I've given the option to remove it.
     ampref=np.max(np.abs(inref))
     outlist=list()
     phlist=list(); frqlist=list()
@@ -224,16 +281,70 @@ def op_alignAllScans(inlist, tmax=None, ref='f', mode='fp',freq_range=None,initP
             phlist=[0]
             frqlist=[0]
         else:
-            amp1=np.max(np.abs(eachspec))
-            [dummyOut,dummy_ph,dummy_frq]=op_alignScans(inref, eachspec*ampref/amp1, tmax=tmax, mode=mode, freq_range=freq_range, initPars=initPars, return_extra_args=True)
+            if amp_scale:
+                amp1=np.max(np.abs(eachspec))
+                [dummyOut,dummy_ph,dummy_frq]=op_alignScans(inref, eachspec*ampref/amp1, tmax=tmax, mode=mode, freq_range=freq_range, initPars=initPars, return_extra_args=True)
+            else:
+                [dummyOut,dummy_ph,dummy_frq]=op_alignScans(inref, eachspec, tmax=tmax, mode=mode, freq_range=freq_range, initPars=initPars, return_extra_args=True)
             phlist.append(dummy_ph)
             frqlist.append(dummy_ph)
             outlist.append(op_addphase(op_freqshift(eachspec,dummy_frq),dummy_ph))
     return outlist, phlist, frqlist
 
 @alter_return_args
-def op_alignAllScans_fd(inlist, fmin, fmax, tmax=None, ref='f', mode='fp', initPars=None):
-    outlist,phlist,frqlist=op_alignAllScans(inlist, tmax, ref=ref, mode=mode,freq_range=[fmin,fmax], initPars=initPars, return_extra_args=True)
+def op_alignAllScans_fd(inlist, fmin, fmax, tmax=None, ref='f', mode='fp', initPars=None, amp_scale=True):
+    """
+    Register the list of 1D complex spectra in inlist to each other with 
+    frequency and/or phase adjustments, in the frequency range fmin to fmax. 
+    Wraps function op_alignAllScans to retain Matlab function names.
+
+    Parameters
+    ----------
+    inlist : list of pyFidA.FID objects
+        Spectra for registration.
+    fmin : float
+        Minimum frequency to include in spectral alignment (in ppm).
+    fmax : float
+        Maximum frequency to include in spectral alignment (in ppm). Note that 
+        the fit is done in the time domain but these limits will adjust the 
+        data using op_freqrange to fit the relevant range.
+    tmax : float, optional
+        Use fid information up to this time point, in seconds. The default is 
+        None, which will find the point where the SNR of the reference fid drops 
+        below 5.
+    ref : str, optional
+        Defines the reference spectrum:
+            'f' - align to the first input
+            'a' - align to the average of inputs
+        The default is 'f'.
+    mode : str, optional
+        Parameters to vary for registration:
+            'f' - frequency align only
+            'p' - phase align only
+            'fp' or 'pf' - frequency and phase align
+        The default is 'fp'.
+    initPars : list, optional
+        Initial frequency and/or phase values (depends on mode) to use in the 
+        fit. The default is None, which will use zeros for all fit parameters.
+    amp_scale : boolean, optional
+        Determines whether to use max(abs(infid)) to scale amplitudes for each
+        average before registration. Matlab fid-A does not have ths parameter
+        and does amplitude scaling in op_alignAllScans but does not do 
+        amplitude scaling in op_alignAllScans_fd. Here, there is the option to 
+        do it or not for both functions. The default is True.
+
+    Returns
+    -------
+    outlist : list of pyFidA.FID objects
+        Output spectra from inlist after frequency and/or phase adjustment to 
+        register to the reference spectrum.
+    phlist : list of floats
+        List of phase shifts, in degrees, used for alignment.
+    frqlist : list of floats
+        List of frequency shifts, in Hz, used for alignment
+
+    """
+    outlist,phlist,frqlist=op_alignAllScans(inlist, tmax, ref=ref, mode=mode,freq_range=[fmin,fmax], initPars=initPars, amp_scale=amp_scale, return_extra_args=True)
     return outlist, phlist, frqlist
     
 @alter_return_args
@@ -524,7 +635,7 @@ def op_alignScans(inref, infloat, tmax=None, mode='fp', freq_range=None, initPar
     freq_range : 2-element list, optional
         Frequency region to include in the fit in the form [ppmmin,ppmmax]. 
         Note that the fit is done in the time domain but these limits will
-        adjust the data using op_freqrange to fit the relevant points. The 
+        adjust the data using op_freqrange to fit the relevant range. The 
         default is None, which uses the full frequency range.
     initPars : list, optional
         Initial frequency and/or phase values (depends on mode) to use in the 

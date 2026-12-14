@@ -416,18 +416,57 @@ def rf_gauss(tp,bw,npts,ptype,df=0,asym_factor=0,filter_flag=False,gamma=GAMMA_D
     return rf_out, AMPINT
 
 def rf_getRFPeakPower(RF1,tp,TxAmpPwrRating,sysB1max,flipAngle=None,gamma=GAMMA_DICT['1H']):
-    # Required peak B1 for the input RF pulse. For tp is entered at the input in
-    # ms, this will convert to s and the w1max will be in Hz and rfPeakB1 in microtesla
+    """
+    Calculate the instantaneous peak RF power of a given RF waveform for a
+    particular pulse duration and MR system trnasmitter properties.
+    eg. the body coil of a Siemens Prisma scanner is driven by a 50 kW 
+    amplifier and delivers a peak B1 intensity of 26 microtesla. So, if a pulse 
+    requires a peak B1 intensity of 13 microtesla, the instantaneous peak power
+    of the RF pulse will be 50 kW x (1/2)^2 = 12.5 kW.
+
+    Parameters
+    ----------
+    RF1 : pyFidA.RF_pulse
+        RF pulse to calculate the peak power for.
+    tp : float
+        Pulse duration in ms.
+    TxAmpPwrRating : float
+        System transmitter amplifier power rating in kW.
+    sysB1max : float
+        System peak B1 amplitude in microtesla.
+    flipAngle : float, optional
+        Desired RF pulse flip angle in degrees. The default is None, which uses 
+        the flip angle for RF1.pulse_type.
+    gamma : float, optional
+        Gyromagnetic ratio of the nucleus that the RF pulse is being applied to
+        in MHz/T. The default is None, which uses RF1.gamma.
+
+    Returns
+    -------
+    rfPeakPower : float
+        Instantaneous peak RF power of the RF pulse in kW.
+    rfPeakB1 : float
+        Instantaneous peak B1 amplitude of the RF pulse in microtesla.
+
+    """
+    # Required peak B1 for the input RF pulse.
+    # _tw1 in Hz for tp in ms (converted to s here). Gamma is in MHz/T or 1e-6 Hz/T or 1 Hz/uT
+    if gamma is None:
+        gamma=RF1.gamma
     rfPeakB1=RF1._tw1/(tp/1000)/gamma
-    # This is correct for pulses of type exc, ref or inv but, if a different flip
-    # angle was specified, need to adjust the B1_required
+    # Adjust rfPeakB1 if a flip angle is input since RF1._tw1 was calculated
+    # for a particular flip angle (this adjustment likely does not work for 
+    # adiabatic pulses)
     if flipAngle is not None:
+        if RF1.isAdiabatic:
+            warnings.warn('WARNING: Flip angle entered for adiabatic pulse. rfPeakB1 calculation assumes linear relationship between power and flip angle. Likely incorrect in this case.',FidAWarningRF)
         if RF1.pulse_type=='exc':
             rfPeakB1=rfPeakB1*flipAngle/90
         elif RF1.pulse_type=='ref' or RF1.pulse_type=='inv':
             rfPeakB1=rfPeakB1*flipAngle/180
         else: # numerical flip angle in degrees
             rfPeakB1=rfPeakB1*flipAngle/RF1.pulse_type
+    # Fraction of system peak B1 that rfpeakB1 represents
     f_B1=rfPeakB1/sysB1max
     if f_B1>1:
         print('WARNING: Pulse exceeds system B1 amplitude limit! Calculating anyway.')
