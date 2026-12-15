@@ -207,7 +207,8 @@ def op_addrcvrs(indat,phasept=0,mode='w',coilcombos=None):
 def op_alignAllScans(inlist, tmax=None, ref='f', mode='fp',freq_range=None,initPars=None,amp_scale=True):
     """
     Register the list of 1D complex spectra in inlist to each other with 
-    frequency and/or phase adjustments.
+    frequency and/or phase adjustments. Registration is done in the time domain
+    but can be restricted to a frequency range.
 
     Parameters
     ----------
@@ -229,9 +230,7 @@ def op_alignAllScans(inlist, tmax=None, ref='f', mode='fp',freq_range=None,initP
             'fp' or 'pf' - frequency and phase align
         The default is 'fp'.
     freq_range : 2-element list, optional
-        Frequency region to include in the fit in the form [ppmmin,ppmmax]. 
-        Note that the fit is done in the time domain but these limits will
-        adjust the data using op_freqrange to fit the relevant range. The 
+        Frequency region to include in the fit in the form [ppmmin,ppmmax]. The 
         default is None, which uses the full frequency range.
     initPars : list, optional
         Initial frequency and/or phase values (depends on mode) to use in the 
@@ -296,7 +295,8 @@ def op_alignAllScans_fd(inlist, fmin, fmax, tmax=None, ref='f', mode='fp', initP
     """
     Register the list of 1D complex spectra in inlist to each other with 
     frequency and/or phase adjustments, in the frequency range fmin to fmax. 
-    Wraps function op_alignAllScans to retain Matlab function names.
+    Registration is done in the time domain. The function wraps 
+    op_alignAllScans to retain Matlab function names.
 
     Parameters
     ----------
@@ -349,6 +349,52 @@ def op_alignAllScans_fd(inlist, fmin, fmax, tmax=None, ref='f', mode='fp', initP
     
 @alter_return_args
 def op_alignAverages(indat,tmax=None,med='n',ref=None,mode='fp',freq_range=None,initPars=None):
+    """
+    Register all spectral averages with each other using frequency and/or phase 
+    adjustments. Registration is done in the time domain but can be restricted 
+    to a frequency range.
+
+    Parameters
+    ----------
+    indat : pyFidA.FID object
+        Spectra for registration with dimensions time, averages and 
+        (optionally) subspecs.
+    tmax : float, optional
+        Use fid information up to this time point, in seconds. The default is 
+        None, which will find the point where the SNR of the first average 
+        drops below 5.
+    med : str, optional
+        Defines the reference spectrum that averages are registered to. Options
+        are:
+            'y' - registers to the median spectrum (the median value across all
+                all averages at each time point)
+            'a' - registers to the average spectrum
+            'n' - 
+            'f'
+            'r'
+        The default is 'n'.
+    ref : TYPE, optional
+        DESCRIPTION. The default is None.
+    mode : TYPE, optional
+        DESCRIPTION. The default is 'fp'.
+    freq_range : TYPE, optional
+        DESCRIPTION. The default is None.
+    initPars : TYPE, optional
+        DESCRIPTION. The default is None.
+
+    Raises
+    ------
+    FidAException
+        DESCRIPTION.
+    ValueError
+        DESCRIPTION.
+
+    Returns
+    -------
+    TYPE
+        DESCRIPTION.
+
+    """
     outdat=indat.copy()
     fs=0; phs=0;
     if 'coils' in indat and indat.sz[indat.dims['coils']]>1:
@@ -402,8 +448,11 @@ def op_alignAverages(indat,tmax=None,med='n',ref=None,mode='fp',freq_range=None,
                 # Since tmpfid only has averages (subspecs removed), "metric"
                 # is a 1D array of len averages. You want the min value of that 
                 # metric
-                ref2,metric,badavgs=op_rmbadaverages(tmpfid,return_extra_args=True)
+                goodavgspec,metric,badavgs=op_rmbadaverages(tmpfid,return_extra_args=True)
                 indmin=np.argmin(metric)
+                bestavg_slice=[slice(None)]*tmpfid.ndim
+                bestavg_slice[tmpfid.dims['averages']]=indmin
+                ref2=tmpfid[tuple(bestavg_slice)]
             elif med.lower()=='f':
                 # Not sure why this option isn't available in Matlab but makes
                 # sense to add it
