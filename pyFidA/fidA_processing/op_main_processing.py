@@ -369,30 +369,48 @@ def op_alignAverages(indat,tmax=None,med='n',ref=None,mode='fp',freq_range=None,
             'y' - registers to the median spectrum (the median value across all
                 all averages at each time point)
             'a' - registers to the average spectrum
-            'n' - 
-            'f'
-            'r'
+            'n' - registers to the "best" individual average, based on a 
+                'likeness' metric (see op_rmbadaverages)
+            'f' - registers to the first average
+            'r' - registers to a reference spectrum given in the argument ref
         The default is 'n'.
-    ref : TYPE, optional
-        DESCRIPTION. The default is None.
-    mode : TYPE, optional
-        DESCRIPTION. The default is 'fp'.
-    freq_range : TYPE, optional
-        DESCRIPTION. The default is None.
-    initPars : TYPE, optional
-        DESCRIPTION. The default is None.
+    ref : pyFidA.FID object
+        Externally provided reference spectrum to align to. Only needed if 
+        med='r'.
+    mode : str, optional
+        Parameters to vary for registration:
+            'f' - frequency align only
+            'p' - phase align only
+            'fp' or 'pf' - frequency and phase align
+        The default is 'fp'.
+    freq_range : 2-element list, optional
+        Frequency region to include in the fit in the form [ppmmin,ppmmax]. The 
+        default is None, which uses the full frequency range.
+    initPars : list, optional
+        Initial frequency and/or phase values (depends on mode) to use in the 
+        fit. The default is None, which will use zeros for all fit parameters.
 
     Raises
     ------
     FidAException
-        DESCRIPTION.
+        Two cases. Either med='r' but ref has not been provided (has default 
+        value of None) OR indat has dimensions other than t, averages and 
+        subspecs.
     ValueError
-        DESCRIPTION.
+        Unrecognized value for input parameter med.
 
     Returns
     -------
-    TYPE
-        DESCRIPTION.
+    outdat : pyFidA.FID object
+        Output spectra with averages registered to the reference spectrum.
+    phs : numpy array
+        Array of phase shifts, in degrees, used for alignment. Will be 2D with 
+        shape n_averages x n_subspecs when indat has subspecs or be 1D with 
+        length n_averages when indat does not have subspecs.
+    fs : numpy array
+        Array of frequency shifts, in Hz, used for alignment. Will be 2D with 
+        shape n_averages x n_subspecs when indat has subspecs or be 1D with 
+        length n_averages when indat does not have subspecs.
 
     """
     outdat=indat.copy()
@@ -403,17 +421,17 @@ def op_alignAverages(indat,tmax=None,med='n',ref=None,mode='fp',freq_range=None,
         raise FidAException("ERROR:  If using the 'r' option for input variable 'med', then an argument for 'ref' must be provided")
     elif indat.averages==1:
         print('WARNING: No averages found. Returning input without modification')
-    # Note that this function is not as generalizable as some others. It 
-    # assumes that you only have averages and/or subspecs. This makes some
-    # sense because the fitting function needs a 1D vector to run least squares
-    # minimization so you can't just keep other directions.
+    # Input data can only have averages and (optional) subspecs. The fitting 
+    # function needs a 1D vector to run least squares minimization. Subspecs
+    # are fit separately, each with their own reference.
     elif not all([dimnm in ['t','averages','subspecs'] for dimnm in indat._dimlist]):
         raise FidAException('ERROR: Only t, averages and subspecs dimensions allowed for op_alignAverages. This FID has dimensions ({:s})'.format(', '.join(indat._dimlist)))
     else:
-        # Note that, even though tmax can be calculated in op_alignScans, it makes
+        # Even though tmax can be calculated in op_alignScans, it makes more
         # sense to do it here so that the same tmax is used for each average
         if tmax is None:
-            # Just need to find an SNR point so I can use the first spectrum??
+            # Use the first spectrum (and, if present, first subspectrum) to
+            # define the tmax point
             print('tmax not supplied. Calculating when SNR drops below 5...')
             slicetmp=[0]*indat.ndim
             slicetmp[0]=slice(None)
@@ -424,8 +442,8 @@ def op_alignAverages(indat,tmax=None,med='n',ref=None,mode='fp',freq_range=None,
             tmax=indat.t[tmaxpt]
             print('tmax = {:.2e} ms'.format(tmax*1000))
         # Note that indat.subspecs will return 1 in the case where there are no 
-        # subspecs, which allows the loop to run. Matrices will be squeezed and
-        # re-ordered before return in order to match input form
+        # subspecs, which allows the loop to run at least once. Matrices will 
+        # be squeezed and re-ordered before return in order to match input form
         B=indat.subspecs
         fs=np.zeros([indat.averages,B])
         phs=np.zeros_like(fs)
@@ -435,9 +453,9 @@ def op_alignAverages(indat,tmax=None,med='n',ref=None,mode='fp',freq_range=None,
             subspec_pts=[slice(None)]*indat.ndim
             if 'subspecs' in indat:
                 subspec_pts[indat.dims['subspecs']]=mct
-            # after this, tmpfid should no longer have a subspecs dimension, even if indat did (removed during slicing)
+            # Create a new FID for just this set of subspecs
             tmpfid=indat[tuple(subspec_pts)]
-            # Get the reference spectrum
+            # Get the reference spectrum for this set of subspecs
             if med.lower()=='y':
                 ref2=op_median(tmpfid)
                 indmin=-1
@@ -446,34 +464,29 @@ def op_alignAverages(indat,tmax=None,med='n',ref=None,mode='fp',freq_range=None,
                 indmin=-1
             elif med.lower()=='n':
                 # Since tmpfid only has averages (subspecs removed), "metric"
-                # is a 1D array of len averages. You want the min value of that 
-                # metric
+                # is a 1D array of len averages. You want to know where the min 
+                # value of that metric is
                 goodavgspec,metric,badavgs=op_rmbadaverages(tmpfid,return_extra_args=True)
                 indmin=np.argmin(metric)
-                bestavg_slice=[slice(None)]*tmpfid.ndim
-                bestavg_slice[tmpfid.dims['averages']]=indmin
-                ref2=tmpfid[tuple(bestavg_slice)]
+                ref2=tmpfid[:,indmin]
             elif med.lower()=='f':
                 # Not sure why this option isn't available in Matlab but makes
-                # sense to add it
-                first_pts=[slice(None)]*tmpfid.ndim
-                first_pts[tmpfid.dims['averages']]=0
-                ref2=tmpfid[tuple(first_pts)]
+                # sense to add it. tmpfid only has dims t and averages
+                ref2=tmpfid[:,0]
                 indmin=0
             elif med.lower()=='r':
                 if 'subspecs' in ref:
-                    # Presumably ref does not have averages, so need to make a new slice object
-                    subspec_pts2=[slice(None)]*ref.ndim
-                    subspec_pts2[indat.dims['subspecs']]=mct
-                    ref2=ref[tuple(subspec_pts2)]
+                    # ref should not have averages and thus can have, at most
+                    # dims t, subspecs. If it has subspecs, select the subspec
+                    # corresponding to the current mct
+                    ref2=ref[:,mct]
                 else:
                     ref2=ref.copy()
                 indmin=-1
             else:
                 raise ValueError("ERROR: Invalid value for 'med'. Allowed values are 'y', 'a', 'n', 'f' and 'r'.")
-            # The selection of points between tmin and tmax is done in 
-            # op_alignScans, as is any freq_range restriction, so just pass 
-            # those arguments in rather than repeating code
+            # The selection of frequency range is done in op_alignScans so just
+            # pass those arguments
             for avct in range(indat.averages):
                 newfidslice=[slice(None)]*tmpfid.ndim
                 newfidslice[tmpfid.dims['averages']]=avct
@@ -487,21 +500,148 @@ def op_alignAverages(indat,tmax=None,med='n',ref=None,mode='fp',freq_range=None,
         # If necessary, re-order dimensions and squeeze subspecs dimension if singleton
         if 'subspecs' in indat and indat.dims['averages']>indat.dims['subspecs']:
             outdat.fids=np.transpose(newfid,[0,2,1])
+            fs=fs.transpose()
+            phs=phs.transpose()
         else:
             outdat.fids=np.squeeze(newfid)
+            phs=np.squeeze(phs)
+            fs=np.squeeze(fs)
         if 'f' in mode:
             outdat.flags['freqcorrected']=True
         if 'p' in mode:
             outdat.flags['phasecorrected']=True
-    return outdat,np.squeeze(phs),np.squeeze(fs)
+    return outdat,phs,fs
 
 @alter_return_args
 def op_alignAverages_fd(indat, minppm, maxppm, tmax=None, med='n', ref=None, mode='fp', initPars=None):
+    """
+    Register all spectral averages with each other using frequency and/or phase 
+    adjustments, using part of the spectrum between frequencies fmin and fmax.
+    Registration is done in the time domain. This function wraps 
+    op_alignAverages, which can handle frequency ranges through input variable
+    freq_range, and exists to retain Matlab function names.
+
+    Parameters
+    ----------
+    indat : pyFidA.FID object
+        Spectra for registration with dimensions time, averages and 
+        (optionally) subspecs.
+    minppm : float
+        Minimum frequency to include in spectral alignment (in ppm).
+    maxppm : float
+        Maximum frequency to include in spectral alignment (in ppm). Note that 
+        the fit is done in the time domain but these limits will adjust the 
+        data using op_freqrange to fit the relevant range.
+    tmax : float, optional
+        Use fid information up to this time point, in seconds. The default is 
+        None, which will find the point where the SNR of the first average 
+        drops below 5.
+    med : str, optional
+        Defines the reference spectrum that averages are registered to. Options
+        are:
+            'y' - registers to the median spectrum (the median value across all
+                all averages at each time point)
+            'a' - registers to the average spectrum
+            'n' - registers to the "best" individual average, based on a 
+                'likeness' metric (see op_rmbadaverages)
+            'f' - registers to the first average
+            'r' - registers to a reference spectrum given in the argument ref
+        The default is 'n'.
+    ref : pyFidA.FID object
+        Externally provided reference spectrum to align to. Only needed if 
+        med='r'.
+    mode : str, optional
+        Parameters to vary for registration:
+            'f' - frequency align only
+            'p' - phase align only
+            'fp' or 'pf' - frequency and phase align
+        The default is 'fp'.
+    initPars : list, optional
+        Initial frequency and/or phase values (depends on mode) to use in the 
+        fit. The default is None, which will use zeros for all fit parameters.
+
+    Returns
+    -------
+    out1 : pyFidA.FID object
+        Output spectra with averages registered to the reference spectrum.
+    ph : numpy array
+        Array of phase shifts, in degrees, used for alignment. Will be 2D with 
+        shape n_averages x n_subspecs when indat has subspecs or be 1D with 
+        length n_averages when indat does not have subspecs.
+    frq : numpy array
+        Array of frequency shifts, in Hz, used for alignment. Will be 2D with 
+        shape n_averages x n_subspecs when indat has subspecs or be 1D with 
+        length n_averages when indat does not have subspecs.
+
+    """
     out1,ph,frq=op_alignAverages(indat, tmax=tmax, med=med, ref=ref, mode=mode, freq_range=[minppm, maxppm],initPars=initPars,return_extra_args=True)
     return out1, ph, frq
 
 @alter_return_args
-def op_alignISIS(indat,tmax=None, mode='diff', freq_range=None, initPars=None):
+def op_alignISIS(indat,tmax=None, subspec_mode='diff', mode='fp', freq_range=None, initPars=None):
+    """
+    Register ISIS subspectra using frequency and/or phase adjustments so that
+    they can be applied before subtraction. Note that all subspectra are 
+    registered to the first subspectrum (within each average) and there 
+    are no other registration modes. This differs from Matlab fid-A, where 
+    subspectra are registered to the result of op_combinesubspecs with 
+    subspec_mode='diff' and the median of this combination is used for multiple 
+    averages, an approach that has several problems.
+    This function is intended to be used prior to averaging (or when there are
+    no averages) so that alignment can be performed independently for each 
+    average. If you want to align all averages within each subspectrum, see
+    op_alignAverages. Registration is done in the time domain.
+
+    Parameters
+    ----------
+    indat : pyFidA.FID object
+        Spectra for registration with dimensions time, subspecs and 
+        (optionally) averages.
+    tmax : float, optional
+        Use fid information up to this time point, in seconds. The default is 
+        None, which will find the point where the SNR drops below 5 for each
+        subspec/average.
+    subspec_mode : str, optional
+        Describes how to combine subspecs when registering:
+            'summ' - subspectra should be combined by subtraction so odd 
+                subspectra are multiplied by -1 for registration to reference.
+            'diff' (or any other str) - subspectra should be combined by 
+                addition so subspectra are not altered before registration
+            The default is 'diff'.
+    mode : str, optional
+        Parameters to vary for registration:
+            'f' - frequency align only
+            'p' - phase align only
+            'fp' or 'pf' - frequency and phase align
+        The default is 'fp'.
+    freq_range : 2-element list, optional
+        Frequency region to include in the fit in the form [ppmmin,ppmmax]. The 
+        default is None, which uses the full frequency range.
+    initPars : list, optional
+        Initial frequency and/or phase values (depends on mode) to use in the 
+        fit. The default is None, which will use zeros for all fit parameters.
+
+    Raises
+    ------
+    FidAException
+        indat does not contain subspecs OR indat has dimensions other than t, 
+        averages and subspecs.
+
+    Returns
+    -------
+    outdat : pyFidA.FID object
+        Output spectra with the subspecs for each average registered to the 
+        first subspec for that average.
+    phs : numpy array
+        Array of phase shifts, in degrees, used for alignment. Will be 2D to
+        reflect n_averages and n_subspecs when indat has multiple averages or 
+        1D with length n_subspecs when indat does not have averages.
+    fs : numpy array
+        Array of frequency shifts, in Hz, used for alignment. Will be 2D to
+        reflect n_averages and n_subspecs when indat has multiple averages or 
+        1D with length n_subspecs when indat does not have averages.
+
+    """
     if not all([dval in ['t','averages','subspecs'] for dval in indat._dimlist]):
         raise FidAException('ERROR: op_alignISIS can only operate on data with subspecs and (optionally) averages dimensions. Combine coils with op_addrcvrs or limit other dimensions before running. ABORTING!!')
     if 'subspecs' not in indat:
@@ -509,12 +649,10 @@ def op_alignISIS(indat,tmax=None, mode='diff', freq_range=None, initPars=None):
     elif indat.subspecs>2:
         print('WARNING: op_alignISIS only aligns first two subspectra.')
         
-    # Here, the second subspec is aligned with the first. In Matlab, the aim 
-    # seems to be to align both subspectra with their sum/difference but the
-    # fitting process is strange, particularly for multiple averages.
     subspec_slice=[slice(None)]*indat.ndim
-    subspec_slice[indat.dims['subspecs']]=0
     outdat=indat.copy()
+    # indat.averages returns 1 even when there is not averages dimension so
+    # the loop will run at least once.
     phs=np.zeros([indat.averages,indat.subspecs])
     fs=np.zeros_like(phs)
     for avct in range(indat.averages):
@@ -525,12 +663,12 @@ def op_alignISIS(indat,tmax=None, mode='diff', freq_range=None, initPars=None):
         for sct in range(1,indat.subspecs):
             subspec_slice[indat.dims['subspecs']]=sct
             infloat=indat[tuple(subspec_slice)]
-            # Following the convention in op_combinesubspecs, mode 'diff' is for 
-            # summing (all postive). Mode 'summ' is for subtraction.
-            if mode=='summ' and np.mod(sct,2)==1:
+            # Following the convention in op_combinesubspecs, mode 'diff' is
+            # for summing (all postive). Mode 'summ' is for subtraction.
+            if subspec_mode=='summ' and np.mod(sct,2)==1:
                 infloat=-1*infloat
-            outtmp,phs[avct,sct],fs[avct,sct]=op_alignScans(base_ref, infloat,tmax=tmax,mode='fp',freq_range=freq_range,initPars=initPars,return_extra_args=True)
-            if mode=='summ' and np.mod(sct,2)==1:
+            outtmp,phs[avct,sct],fs[avct,sct]=op_alignScans(base_ref, infloat,tmax=tmax,mode=mode,freq_range=freq_range,initPars=initPars,return_extra_args=True)
+            if subspec_mode=='summ' and np.mod(sct,2)==1:
                 outdat.fids[tuple(subspec_slice)]=-1*outtmp.fids
             else:
                 outdat.fids[tuple(subspec_slice)]=outtmp.fids
@@ -543,14 +681,53 @@ def op_alignISIS(indat,tmax=None, mode='diff', freq_range=None, initPars=None):
 
 @alter_return_args
 def op_alignMPSubspecs(indat,mode='o',initPars=[0,0],ppmWeights=None):
-    # No tmax since work is done on the frequency spectrum. And, I guess, if we
-    # can't use op_alignScans anyway, we can get rid of freq_range and just use
-    # ppmWeights (set to 0 in any part of the frequency range that you don't want)
-    # This one also needs its own fitting function because it is comparing the
-    # spectra, not the fid, and the weights are for the points on the spectrum
-    # Averages not allowed in this case (compare to op_alignISIS). Nor other
-    # dimensions beyond subspecs
-    if not all([dval in ['t','subspecs'] for dval in indat._dimlist]) or indat.ndim>2:
+    """
+    Apply spectral registration to align MEGA-PRESS subspectra prior to 
+    subtraction. This is intended to be used after averaging. To align all
+    averages within each subspectrum before averaging, see op_alignAverages. To 
+    align all subspectra for each average before averaging, see op_alignISIS.
+    Note that this function differs from most other align functions because it
+    registers in the spectral domain and the focus can be applied to different
+    parts of the spectrum by supplying a vector of weights rather than a 
+    frequency bounds. If you want to limit to a particular frequency range
+    rather than using weights, see op_alignMPSubspecs_fd
+
+    Parameters
+    ----------
+    indat : pyFidA.FID object
+        Spectra for registration with dimensions time and subspecs. There 
+        should be no individual averages. Subspectra are assumed to be in-phase
+        for alignment and the second subpsectrum will be aligned to the first.
+    mode : str, optional
+        Controls how the output is returned:
+            'o' - Return with the subspectra 180 degrees out of phase.
+            'i' - Return the subspectra in phase.
+        The default is 'o'.
+    initPars : list, optional
+        Initial frequency and phase values to use in the fit. The default is N
+        [0,0].
+    ppmWeights : numpy array, optional
+        Vector specifying the weights to apply to each frequency value when
+        fitting. The default is None, which weights all frequencies equally.
+
+    Raises
+    ------
+    FidAException
+        Two possibilities. Either error when dimensions exist other than 
+        subspecs or there are not 2 subspecs OR ppmWeights has the wrong size
+        or negative values.
+
+    Returns
+    -------
+    outdat : pyFidA.FID object
+        Output spectra after alignment of the subspectra
+    phs : float
+        Phase shift, in degrees, used for alignment.
+    fs : float
+        Frequency shift, in Hz, used for alignment.
+
+    """
+    if not indat._dimlist==['t','subspecs']:
         raise FidAException('ERROR: op_alignISIS can only operate on data with subspecs. Combine coils with op_addrcvrs, average with op_averaging or limit other dimensions before running. ABORTING!!')
     if 'subspecs' not in indat or indat.sz[indat.dims['subspecs']]!=2:
         raise FidAException('ERROR: Input data must have two subspectra. ABORTING!!')
@@ -558,6 +735,7 @@ def op_alignMPSubspecs(indat,mode='o',initPars=[0,0],ppmWeights=None):
         fid1=in2[:len(in2)//2]+1j*in2[len(in2)//2:]
         t=np.linspace(0,(len(fid1)-1)*infloat.dwelltime,len(fid1))
         shiftedFids=add_phase(fid1*np.exp(-1j*t*f*2*np.pi),p)
+        # return frequency spectrum values
         shiftedSpecs=spec_from_fids(shiftedFids)
         y=np.r_[np.real(shiftedSpecs),np.imag(shiftedSpecs)]
         return y
@@ -567,17 +745,17 @@ def op_alignMPSubspecs(indat,mode='o',initPars=[0,0],ppmWeights=None):
     # Do basic error check on ppmWeights
     if len(ppmWeights)!=len(indat.ppm) or np.amin(ppmWeights)<0:
         raise FidAException('ERROR: ppmWeights must be a vector of real positive weights the same size as indat.ppm')
-    # Normalize weights
     print('Aligning the MEGA-PRESS edit-ON sub-spectrum to the edit-OFF sub-spectrum')
     base0=indat[:,0]
     base=np.r_[np.real(base0.specs),np.imag(base0.specs)]
     infloat=indat[:,1]
-    # Matlab's nlinfit uses weights, while scipy's curve_fit accepts sigma=1/sqrt(w)
-    # to weight residuals. Note that we send in infloat.fids to do the frequency
-    # and phase shift and then take the specs in the function to compare with 
-    # base (which is specs).
-    # Ignore divide by 0. Weights of 0 have sigma of np.inf, which will give that
-    # residual no weight
+    # Matlab's nlinfit uses weights, while scipy's curve_fit accepts 
+    # sigma=1/sqrt(w) to weight residuals. Note also that infloat.fids is sent 
+    # to freqPhaseShiftComplexNext but this function outputs a frequency
+    # spectrum after frequency and phase correction to compare with base (which 
+    # is specs).
+    # Ignore divide by 0 warnings so that weights of 0 have sigma of np.inf, 
+    # which will give that residual no weight
     with np.errstate(divide='ignore'):
         sigma_vals=1/np.r_[ppmWeights,ppmWeights]
     parsFit,pcov=curve_fit(freqPhaseShiftComplexNest,np.r_[np.real(infloat.fids),np.imag(infloat.fids)],base,initPars, sigma=sigma_vals, maxfev=5000)
@@ -592,69 +770,127 @@ def op_alignMPSubspecs(indat,mode='o',initPars=[0,0],ppmWeights=None):
     return outdat,phs,fs
 
 @alter_return_args
-def op_alignMPSubspecs_fd(indat,minppm,maxppm,mode='o',initPars=None):
-    # Oh, actually, I need to do the freq_range stuff here I guess. Following 
-    # along with Matlab and allowing initPars and mode to be entered here, but
-    # not ppmWeights. So either you pass ppmWeights to the main op_alignMPSubspecs
-    # in a way that can limit the frequency range or you use this to chop indat 
-    # first and send it in.
+def op_alignMPSubspecs_fd(indat,minppm,maxppm,mode='o',initPars=[0,0]):
+    """
+    Apply spectral registration to align MEGA-PRESS subspectra prior to 
+    subtraction. This is intended to be used after averaging. To align all
+    averages within each subspectrum before averaging, see op_alignAverages. To 
+    align all subspectra for each average before averaging, see op_alignISIS.
+    Note that this function differs from most other align functions because it
+    registers in the spectral domain. If you want to weight frequencies rather
+    than use set frequency bounds, see op_alignMPSubspecs
+
+    Parameters
+    ----------
+    indat : pyFidA.FID object
+        Spectra for registration with dimensions time and subspecs. There 
+        should be no individual averages. Subspectra are assumed to be in-phase
+        for alignment and the second subpsectrum will be aligned to the first.
+    minppm : float
+        Lower frequency bound for the portion of the spectrum to be used for 
+        alignment, in ppm.
+    maxppm : float
+        Upper frequency bound for the portion of the spectrum to be used for 
+        alignment, in ppm.
+    mode : str, optional
+        Controls how the output is returned:
+            'o' - Return with the subspectra 180 degrees out of phase.
+            'i' - Return the subspectra in phase.
+        The default is 'o'.
+    initPars : list, optional
+        Initial frequency and phase values to use in the fit. The default is N
+        [0,0].
+
+    Returns
+    -------
+    outdat : pyFidA.FID object
+        Output spectra after alignment of the subspectra
+    phs : float
+        Phase shift, in degrees, used for alignment.
+    fs : float
+        Frequency shift, in Hz, used for alignment.
+
+    """
     # Checks on dimensions and number of subspecs are run in op_alignMPSubspecs
     indat_range=op_freqrange(indat, minppm, maxppm)
     outtmp,phs,fs=op_alignMPSubspecs(indat_range,mode=mode,initPars=initPars,return_extra_args=True)
-    # Note that, you get the frequency and phase back from the fit but outtmp is
-    # the spectrum just in the range specified by minppm and max ppm, so you need
-    # to apply to the whole second subspectrum in order to get the answer. The
-    # first subspectrum can stay as is
+    # Note that outtmp is the spectrum between minppm and maxppm, so you need 
+    # to apply phs and fs to the whole second subspectrum in order to get the 
+    # final result the full frequency range.
     outdat=indat.copy()
-    outdat.fids[:,1]=add_phase(indat.fids*np.exp(-1j*indat.t*fs*2*np.pi),phs)
+    outdat.fids[:,1]=add_phase(indat.fids[:,1]*np.exp(-1j*indat.t*fs*2*np.pi),phs)
     return outdat,phs,fs
 
 @alter_return_args
 def op_alignrcvrs(indat,phasept=0,mode='w',coilcombos=None):
-    # No frequency range or initPars needed for this align function
+    """
+    Phase-align the receiver channels without combining them. If you want to 
+    combine the coil data, us op_addrcvrs. When coilcombos=None, the phases 
+    will be calculated using op_getcoilcombos. Otherwise, the phase values in
+    coilcombos will be used. The input spectrum can have multiple averages 
+    and/or subspecs but the same phase will be applied across all of them 
+    within each coil.
+
+    Parameters
+    ----------
+    indat : pyFidA.FID object
+        Spectra where phase alignment across coils is needed.
+    phasept : int, optional
+        Index of point in the time domain to use for phase reference. Only 
+        needed if coilcombos is not provided. The default is 0.
+    mode : str, optional
+        Method for estimating the coil weights and phases. Only needed if 
+        coilcombos is not provided.
+        'w' performs amplitude weighting of channels based on the maximum 
+        signal of each channel. 
+        'h' performs amplitude weighting of channels based onthe maximum signal 
+        of each coil channel divided by the square of the noise in each channel 
+        (as described by Hall et al. Neuroimage 2014)
+        The default is 'w'.
+    coilcombos : dict in format {'phs':phs,'sigs':sigs}, optional
+        The pre-determined coils phases in degrees and amplitudes. Each value
+        is a vector with length corresponding to the number of coils in indat.
+        The default is None, which will generate the dict by calling 
+        op_getcoilcombos with phasept and mode. If a dict is provided, then the
+        phasept and mode input arguments will be ignored.
+
+    Raises
+    ------
+    FidAException
+        Data has no coils dimension or only has one coil.
+
+    Returns
+    -------
+    outdat : pyFidA.FID object
+        Spectra with coil phases applied.
+    coilcombos : dict in format {'phs':phs,'sigs':sigs}
+        'phs' - vector of coil phases in degrees
+        'sigs' - vector of coil weights
+
+    """
     if 'coils' not in indat or indat.shape[indat.dims['coils']]==1:
-        raise FidAException('ERROR: Receivers have already been combined! Aborting!')
-        
-    #To get best possible SNR, add the averages together (if it hasn't already been done):
-    if 'averages' in indat:
-        av=op_averaging(indat)
-    else:
-        av=indat.copy()
-    # also, for best results, we will combine all subspectra:
+        raise FidAException('ERROR: Receivers have already been combined! Aborting!') 
     if coilcombos is None:
+        #To get best possible SNR, add the averages together (if it hasn't already been done):
+        if 'averages' in indat:
+            av=op_averaging(indat)
+        else:
+            av=indat.copy()
+        # also, for best results, combine all subspectra:
         if indat.flags['isFourSteps']:
             av=op_fourStepCombine(av)
         if indat.subspecs>1:
             av=op_combinesubspecs(av,'summ')
-            
-    if coilcombos is None:
-        # Code was repeated in Matlab rather than calling function
+        # Use existing op_getcoilcombos function rather than repeating code
         coilcombos=op_getcoilcombos(av,phasept=phasept,mode=mode)
     phs=coilcombos['phs']
-    # sigs does not seem to be normalized in alignrcvrs the way it is in addrcvrs
-    # (there is some code to normalize by max sig but this is commented out). In Matlab,
-    # op_getcoilcombos already normalized by max sig and this info can't be easily
-    # recovered to match the lack of normalization here in op_alignrcvrs. So I've
-    # removed the normalization in op_getcoilcombos and will have to add an
-    # appropriate normalization back in after any function that calls it. (I'm
-    # not sure why these different functions had different normalization approaches
-    # in the first place)
     sigs=coilcombos['sigs']
-    
-    # now expand these matrices to match the size of indat.fids for 
-    # multiplication. Each coil has a different phase and amplitude
-    ph=np.ones(indat.sz)
-    sig=np.ones(indat.sz)
+    # now phase correct each coil 
+    outdat=indat.copy()
     slice1=[slice(None)]*indat.fids.ndim
     for nct in range(indat.sz[indat.dims['coils']]):
         slice1[indat.dims['coils']]=nct
-        ph[tuple(slice1)]=phs[nct]
-        sig[tuple(slice1)]=sigs[nct]
-    
-    # now apply the phases by multiplying the data by exp(-i*ph);
-    fids=indat.fids*np.exp(-1j*ph*np.pi/180)
-    outdat=indat.copy()
-    outdat.fids=fids
+        outdat.fids[tuple(slice1)]=indat.fids[tuple(slice1)]*np.exp(-1j*phs(nct)*np.pi/180)
     #Make the coilcombos structure:
     coilcombos={'phs':phs,'sigs':sigs}
     return outdat,coilcombos
@@ -663,7 +899,7 @@ def op_alignrcvrs(indat,phasept=0,mode='w',coilcombos=None):
 def op_alignScans(inref, infloat, tmax=None, mode='fp', freq_range=None, initPars=None):
     """
     Register 1D complex spectrum infloat to 1D complex spectrum inref with
-    frequency and/or phase adjustments.
+    frequency and/or phase adjustments. Registration is done in the time domain.
 
     Parameters
     ----------
@@ -781,13 +1017,72 @@ def op_alignScans(inref, infloat, tmax=None, mode='fp', freq_range=None, initPar
 
 @alter_return_args
 def op_alignScans_fd(inref, infloat, fmin, fmax, tmax=None, mode='fp', initPars=None):
+    """
+    Register 1D complex spectrum infloat to 1D complex spectrum inref within a
+    limited frequency range using frequency and/or phase adjustments. 
+    Registration is done in the time domain. This function wraps op_alignScans,
+    which can also handle frequency ranges through input variable freq_range, 
+    and exists to retain Matlab function names.
+
+    Parameters
+    ----------
+    inref : pyFidA.FID object
+        Spectrum to register to.
+    infloat : pyFidA.FID object
+        Spectrum to be registered.
+    fmin : float
+        Minimum frequency to include in spectral alignment (in ppm).
+    fmax : float
+        Maximum frequency to include in spectral alignment (in ppm). Note that 
+        the fit is done in the time domain but these limits will adjust the 
+        data using op_freqrange to fit the relevant range.
+    tmax : float, optional
+        Use fid information up to this time point, in seconds. The default is 
+        None, which will find the point where the SNR of the infloat fid drops 
+        below 5.
+    mode : str, optional
+        Parameters to vary for registration:
+            'f' - frequency align only
+            'p' - phase align only
+            'fp' or 'pf' - frequency and phase align
+        The default is 'fp'.
+    initPars : list, optional
+        Initial frequency and/or phase values (depends on mode) to use in the 
+        fit. The default is None, which will use zeros for all fit parameters.
+
+    Returns
+    -------
+    out1 : pyFidA.FID object
+        Output of infloat after frequency and/or phase adjustment to register
+        to the spectrum inref. out1 is the spectrum across the full frequency
+        range even though only part of the spectrum was used for registration.
+    ph : float
+        Zeroth-order phase shift in degrees used for alignment
+    frq : float
+        Frequency shift in Hz used for alignment.
+
+    """
     out1,ph,frq=op_alignScans(inref, infloat, tmax=tmax, mode=mode, freq_range=[fmin,fmax],initPars=initPars,return_extra_args=True)
     return out1, ph, frq
 
 def op_arsos(indat,domain='t'):
     # The Matlab version seems to assume that there is only an averages dimension
     # and it is the second dimension. Here, the function is generalized, but
-    # presumably subspecs should be combined, etc.
+    # presumably subspecs should be combined, etc. Also, the function sorts the
+    # real and imaginary parts separately, which does not seem correct. It also 
+    # sorts and then does a DC correction when (a) shouldn't you sort after the
+    # DC correction and (b) I'm not sure why there is a DC correction at all.
+    # Why would different averages have a different DC correction? This function
+    # does not appear to be called by any other function in fid-A so it's not
+    # clear to me what its purpose is. Okay, well, I looked up the paper and 
+    # they do indeed sort the real and imaginary parts separately (according to
+    # the AI summary because I was too lazy to log in to the library to get past
+    # the paywall). That is, the middle ranking would essentially be the 
+    # median but with the real and imaginary parts separated (I guess that I've
+    # never checked how median works for complex numbers and it may do this too.
+    # ETA: it's not - np.median sorts by the real part and only uses the imaginary
+    # part to break ties)
+    
     if indat.averages==1:
         raise FidAException('ERROR: Averaging has already been performed. Aborting!')
         
@@ -1582,12 +1877,12 @@ def op_matchLW(indat, inref, ppmmin, ppmmax, tmax=0.5, mode='l', initPars=None):
 
 def op_median(indat):
     if indat.averages<2:
-        print('ERROR:  Averaging has already been performed!  Aborting!')
+        print('WARNING: No averages found! Returning input without modification!')
         outdat=indat.copy()
     else:
         outdat=indat.copy()
-        # add the spectrum along the averages dimension
-        outdat.fids=np.median(indat.fids,axis=indat.dims['averages']).squeeze()
+        # find the median values along the averages dimension for both the real and imaginary parts
+        outdat.fids=np.median(np.real(indat.fids),axis=indat.dims['averages']).squeeze()+1j*np.median(np.imag(indat.fids),axis=indat.dims['averages']).squeeze()
         # change dims variable and update flags
         outdat._dimlist.remove('averages')
         outdat.flags['averaged']=True

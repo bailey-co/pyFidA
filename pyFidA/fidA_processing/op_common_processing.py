@@ -168,8 +168,8 @@ def op_addScans(indat1,indat2,subtract=False):
         The output resulting from adding (or subtracting) indat1 and indat2.
 
     """
-    # I don't fully understand this case but Jamie includes it in Matlab for the
-    # case of looping through multiple spectra. However, seems to assume that
+    # I don't fully understand this case but Jamie includes it in Matlab for 
+    # looping through multiple spectra. However, it seems to assume that the
     # input will be an empty structure for index 0, whereas Python is itself
     # 0-based for arrays. So this may not be what I want. Any such loops in 
     # processing functions should likely just use Python's sum function with an
