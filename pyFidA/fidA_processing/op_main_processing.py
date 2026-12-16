@@ -1081,7 +1081,10 @@ def op_arsos(indat,domain='t'):
     # median but with the real and imaginary parts separated (I guess that I've
     # never checked how median works for complex numbers and it may do this too.
     # ETA: it's not - np.median sorts by the real part and only uses the imaginary
-    # part to break ties)
+    # part to break ties). And then DC correction is also mentioned as a later
+    # step because doing this rank ordering introduces a DC offset. I think 
+    # part of the issue with understanding this function is that it returns the
+    # full rank ordering but
     
     if indat.averages==1:
         raise FidAException('ERROR: Averaging has already been performed. Aborting!')
