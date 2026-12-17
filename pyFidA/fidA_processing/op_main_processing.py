@@ -1066,67 +1066,66 @@ def op_alignScans_fd(inref, infloat, fmin, fmax, tmax=None, mode='fp', initPars=
     return out1, ph, frq
 
 def op_arsos(indat,domain='t'):
-    # The Matlab version seems to assume that there is only an averages dimension
-    # and it is the second dimension. Here, the function is generalized, but
-    # presumably subspecs should be combined, etc. Also, the function sorts the
-    # real and imaginary parts separately, which does not seem correct. It also 
-    # sorts and then does a DC correction when (a) shouldn't you sort after the
-    # DC correction and (b) I'm not sure why there is a DC correction at all.
-    # Why would different averages have a different DC correction? This function
-    # does not appear to be called by any other function in fid-A so it's not
-    # clear to me what its purpose is. Okay, well, I looked up the paper and 
-    # they do indeed sort the real and imaginary parts separately (according to
-    # the AI summary because I was too lazy to log in to the library to get past
-    # the paywall). That is, the middle ranking would essentially be the 
-    # median but with the real and imaginary parts separated (I guess that I've
-    # never checked how median works for complex numbers and it may do this too.
-    # ETA: it's not - np.median sorts by the real part and only uses the imaginary
-    # part to break ties). And then DC correction is also mentioned as a later
-    # step because doing this rank ordering introduces a DC offset. I think 
-    # part of the issue with understanding this function is that it returns the
-    # full rank ordering but
+    """
+    Perform all rank statistic order filtering along the averages dimension, as 
+    outlined in Slotboom J et al, Meas Sci Technol. 20 (2009). Real and 
+    imaginary parts of the data are ordered for each time or frequency point. 
+    The output rank-ordered "spectra" can then be used to exclude extreme data 
+    (which may be due to transient artifacts like motion errors or frequency
+    spikes) before averaging.
+
+    Parameters
+    ----------
+    indat : pyFidA.FID object
+        Input data with multiple averages.
+    domain : str, optional
+        Whether to perform rank ordering in the 't' time or 'f' frequency 
+        domain. The default is 't'.
+
+    Raises
+    ------
+    FidAException
+        There is not averaging dimension.
+
+    Returns
+    -------
+    outdat : pyFidA.FID object
+        Output data following arsos filtering.
+
+    """
     
     if indat.averages==1:
         raise FidAException('ERROR: Averaging has already been performed. Aborting!')
         
     outdat=indat.copy()
     if domain=='t':
-        # Matlab sorts the real and imaginary parts separately. What?!
         fids=np.sort(np.real(indat.fids),axis=indat.dims['averages'])+1j*np.sort(np.imag(indat.fids),axis=indat.dims['averages'])
-        # Do a DC shift correction using the last 25% of the time domain data
-        tminIndex=np.ceil(np.median(0.75*len(indat.t)))
-        medianReal=np.median(np.real(fids),indat.dims['averages'])
-        medianImag=np.median(np.imag(fids),indat.dims['averages'])
-        partslice=[slice(None)]*indat.ndim
+        # Rank ordering introduces a DC shift. Correct using the last 25% of the time domain data
+        tminIndex=np.ceil(0.75*len(indat.t))
         avslice=[slice(None)]*indat.ndim
-        medianslice=[slice(None)]*indat.ndim
         for nct in range(indat.averages):
-            avslice[0]=slice(tminIndex,-1)
-            medianslice[0]=slice(tminIndex,-1)
             avslice[indat.dims['averages']]=nct
-            partslice[indat.dims['averages']]=nct
-            DC0real=np.mean(np.real(fids[tuple(avslice)]),axis=0)-np.mean(medianReal[tuple(medianslice)],axis=0)
-            DC0imag=np.mean(np.imag(fids[tuple(avslice)]),axis=0)-np.mean(medianImag[tuple(medianslice)],axis=0)
-            fids[tuple(partslice)]=fids[tuple(partslice)]-(DC0real+1j*DC0imag)
+            baseline_slice=[[slice(tminIndex,len(indat.t))]+avslice[1:]]
+            medianReal=np.median(np.real(fids),indat.dims['averages'])
+            DC0real=np.mean(np.real(fids[tuple(baseline_slice)]),axis=0)-np.mean(medianReal[tminIndex:,...],axis=0)
+            medianImag=np.median(np.imag(fids),indat.dims['averages'])
+            DC0imag=np.mean(np.imag(fids[tuple(baseline_slice)]),axis=0)-np.mean(medianImag[tminIndex:,...],axis=0)
+            fids[tuple(avslice)]=fids[tuple(avslice)]-(DC0real+1j*DC0imag)
         outdat.fids=fids
-    elif domain=='f': # Again, seems odd to sort the real and imaginary parts separately
+    elif domain=='f':
         specs=np.sort(np.real(indat.specs),axis=indat.dims['averages'])+1j*np.sort(np.imag(indat.specs),axis=indat.dims['averages'])
-        # Do a DC shift correction using everything below 0 ppm and everything
+        # Do DC shift correction using everything below 0 ppm and everything
         # above 10 ppm.
-        ppmrange=np.nonzero((indat.ppm<0) | (indat.ppm>10))[0]
-        medianReal=np.median(np.real(specs),indat.dims['averages'])
-        medianImag=np.median(np.imag(specs),indat.dims['averages'])
-        partslice=[slice(None)]*indat.ndim
+        ppmrange=np.flatnonzero(np.logical_or(indat.ppm<0,indat.ppm>10))
         avslice=[slice(None)]*indat.ndim
-        medianslice=[slice(None)]*indat.ndim
         for nct in range(indat.averages):
-            avslice[0]=slice(ppmrange[0],ppmrange[-1])
-            medianslice[0]=slice(ppmrange[0],ppmrange[-1])
             avslice[indat.dims['averages']]=nct
-            partslice[indat.dims['averages']]=nct
-            DC0real=np.mean(np.real(specs[tuple(avslice)]),axis=0)-np.mean(medianReal[tuple(medianslice)],axis=0)
-            DC0imag=np.mean(np.imag(specs[tuple(avslice)]),axis=0)-np.mean(medianImag[tuple(medianslice)],axis=0)
-            specs[tuple(partslice)]=specs[tuple(partslice)]-(DC0real+1j*DC0imag)
+            baseline_slice=[ppmrange+avslice[1:]]
+            medianReal=np.median(np.real(specs),indat.dims['averages'])
+            DC0real=np.mean(np.real(specs[tuple(baseline_slice)]),axis=0)-np.mean(medianReal[ppmrange,...],axis=0)
+            medianImag=np.median(np.imag(specs),indat.dims['averages'])
+            DC0imag=np.mean(np.imag(specs[tuple(baseline_slice)]),axis=0)-np.mean(medianImag[ppmrange,...],axis=0)
+            specs[tuple(avslice)]=specs[tuple(avslice)]-(DC0real+1j*DC0imag)
         outdat.specs=specs
     else:
         print("Valid domains are 't' and 'f'. Returning input unaltered")
