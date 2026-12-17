@@ -1134,29 +1134,47 @@ def op_arsos(indat,domain='t'):
 @alter_return_args
 def op_autophase(indat,ppmmin=4.4,ppmmax=4.8,ph_init=0,new_method=False,tmax=0.5,show_plots=False,dimNum=None):
     """
-    outdat,phShft=op_autophase(indat,ppmmin,ppmmax,ph=0,dimNum=None)
-    Search for the peak located between ppmmin and ppmmax and then phase the 
-    spectrum so that that peak reaches the desired phase.
+    Attempt to determine the 0th order phase from the data. There are two 
+    possible methods. The default method finds the peak maximum between ppmmin
+    and ppmmax, after zero-padding, and calculates the phase at that point.
 
     Parameters
     ----------
-    indat : FID object
-        input data.
-    ppmmin : float
-        Minimum of the ppm search range.
-    ppmmax : float
-        Maximum of the ppm search range.
-    ph : float, optional
+    indat : pyFidA.FID object
+        Input data to be phased. Multiple averages are allowed. For multiple
+        subspecs, one subspec will be used to calculate the the phase and the
+        results applied to all subspecs. No other additional dimensions are 
+        allowed.
+    ppmmin : float, optional
+        Minimum of the ppm search range. The default is 4.4.
+    ppmmax : float, optional
+        Maximum of the ppm search range. The default is 4.8.
+    ph_init : float, optional
         Desired phase value in degrees (to add on after autophase calculation).
         The default is 0.
+    new_method : boolean, optional
+        Whether to use an alternative phase estimation method that extrapolates
+        the time domain information in the peak range. The default is False.
+    tmax : float, optional
+        Maximum time to use when estimating phase from linear fit of time data
+        when new_method=True. The default is 0.5.
+    show_plots : boolean, optional
+        Whether to plot the time domain data and linear fit when 
+        new_method=True. The default is False.
     dimNum : int, optional
-        Which subspec dimension to use for phasing (only for use in data with
-        multiple subspectra). The default is None.
+        Which subspec dimension to use to estimate phase for application to all
+        subspecs (only for use in data with multiple subspectra). The default 
+        is None, which uses the 0th subspec and prints a warning.
+
+    Raises
+    ------
+    FidAException
+        DESCRIPTION.
 
     Returns
     -------
-    outdat : FID object
-        output following automatic phasing.
+    outdat : pyFidA.FID object
+        Output spectra after zeroth order phasing.
     phShft : float
         The phase shift (in degrees) that was applied.
 
