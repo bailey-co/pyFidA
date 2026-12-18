@@ -1254,14 +1254,30 @@ def op_averaging(indat):
     return outdat
 
 def op_blockAvg(indat,N):
-    # Check if there are averages
+    """
+    Average together a block of averages for an fid. Uses include improving the
+    SNR of transients in low SNR data (eg. for retrospective drift correction)
+    and grouping averages in functional MRS acquisitions. In the case where N
+    is not an exact divisor of the number of averages, the last block will be
+    composed of a smaller number of averages.
+
+    Parameters
+    ----------
+    indat : pyFidA.FID object
+        Input data to be block averaged.
+    N : int
+        Number of averages to include per block.
+
+    Returns
+    -------
+    outdat : pyFidA.FID object
+        Output data following block averaging.
+
+    """
     if indat.averages<2:
         print('WARNING: No averages found. Returning input without modification!')
         outdat=indat.copy()
     else:
-        # Check if the number of averages is an even multiple of N. In the original
-        # Matlab, this throws an error. Here, it only gives a warning because slicing
-        # will just mean the last block will have fewer averages
         if np.remainder(indat.averages,N)!=0:
             print('WARNING: The number of averages {:d} does not divide evenly into N={:d}. The last grouping will be made up of fewer averages.'.format(indat.sz[indat.dims['averages']],N))
         avslice=[slice(None)]*indat.ndim
@@ -1280,17 +1296,50 @@ def op_blockAvg(indat,N):
 
 @alter_return_args
 def op_combineRcvrs(indat,inw):
+    """
+    Perform weighted coil recombination on both water suppressed and water
+    unsuppressed MRS data acquired with a receiver coil array. The water 
+    unsuppressed data will be used to get the coil phasing and weights for both
+    spectra. To do coil recombination on just one spectrum, see op_addrcvrs (to 
+    get the coil-combined data) or op_alignrcvrs (to align the coil data 
+    without adding).
+
+    Parameters
+    ----------
+    indat : pyFidA.FID object
+        Water suppressed input spectrum.
+    inw : pyFidA.FID object
+        Water unsuppressed input spectrum.
+
+    Returns
+    -------
+    outdat : pyFidA.FID object
+        Water suppressed output spectrum following RF channel combination.
+    outw : pyFidA.FID object
+        Water unsuppressed output spectrum following RF channel combination.
+    out_presum : pyFidA.FID object
+        Water suppressed output spectrum with RF channels aligned but not 
+        combined.
+    outw_presum : pyFidA.FID object
+        Water unsuppressed output spectrum with RF channels aligned but not 
+        combined.
+    weights : dict with keys 'phs' and 'sigs'
+        The vectors of the coil phases (in degrees) used for alignment and the 
+        coil weights.
+
+    """
     # First find the weights using the water unsuppressed data
-    weights=op_getcoilcombos(inw,2,'h')
+    phasept=1 # For whatever reason, the 2nd data point is the one hard-coded in Matlab fid-A
+    weights=op_getcoilcombos(inw,phasept,'h')
     weights['sigs']=weights['sigs']/np.max(weights['sigs'])
     # Now apply the weights to both the water unsuppressed and water suppressed
     #data, but don't combine the averages:
-    out_presum=op_alignrcvrs(indat,2,'h',weights,return_extra_args=False)
-    outw_presum=op_alignrcvrs(inw,2,'h',weights,return_extra_args=False)
+    out_presum=op_alignrcvrs(indat,phasept,'h',weights,return_extra_args=False)
+    outw_presum=op_alignrcvrs(inw,phasept,'h',weights,return_extra_args=False)
     # Now apply the weights and combine the averages:
-    outdat=op_addrcvrs(indat,2,'h',weights,return_extra_args=False)
-    outw=op_addrcvrs(inw,2,'h',weights,return_extra_args=False)
-    return outdat,outw,out_presum,outw_presum
+    outdat=op_addrcvrs(indat,phasept,'h',weights,return_extra_args=False)
+    outw=op_addrcvrs(inw,phasept,'h',weights,return_extra_args=False)
+    return outdat,outw,out_presum,outw_presum,weights
 
 def op_combinesubspecs(indat,mode):
     """
@@ -1298,7 +1347,7 @@ def op_combinesubspecs(indat,mode):
 
     Parameters
     ----------
-    indat : FID object
+    indat : pyFidA.FID object
         Input spectrum.
     mode : str, 'diff' or 'summ'
         How to combine the data:
@@ -1309,7 +1358,7 @@ def op_combinesubspecs(indat,mode):
 
     Returns
     -------
-    outdat : FID object
+    outdat : pyFidA.FID object
         Output spectrum following combination of subspectra.
 
     """
@@ -1319,52 +1368,76 @@ def op_combinesubspecs(indat,mode):
     if indat.flags['isFourSteps']:
         raise FidAException('ERROR: Data with four steps must first be converted using op_fourStepCombine. Aborting!')
     if mode=='diff':
-        # add the spectrum along the subspecs dimension
         newfid=np.sum(indat.fids,axis=indat.dims['subspecs'])/indat.subspecs
     elif mode=='summ':
-        # Note that the assumption from Matlab is that there are only two subspecs
-        # but I did generalize this code to assume that even transients should 
-        # be subtracted from odd
-        sumslice1=[slice(None)]*indat.ndim
-        sumslice1[indat.dims['subspecs']]=slice(1,None,2)
-        sumslice0=[slice(None)]*indat.ndim
-        sumslice0[indat.dims['subspecs']]=slice(0,None,2)
-        newfid=np.sum(indat.fids[tuple(sumslice1)]-indat.fids[tuple(sumslice0)],axis=indat.dims['subspecs'])/indat.subspecs
+        # Generalized for >2 subspecs so even subspecs are subtracted from odd
+        sub_slice_odd=[slice(None)]*indat.ndim
+        sub_slice_odd[indat.dims['subspecs']]=slice(1,None,2)
+        sub_slice_even=[slice(None)]*indat.ndim
+        sub_slice_even[indat.dims['subspecs']]=slice(0,None,2)
+        newfid=np.sum(indat.fids[tuple(sub_slice_odd)]-indat.fids[tuple(sub_slice_even)],axis=indat.dims['subspecs'])/indat.subspecs
     outdat.fids=newfid
     outdat._dimlist.remove('subspecs')
-    # setting number of subspecs now done via property
     outdat.flags['subtracted']=True
     return outdat
 
 def op_complexConj(indat):
     """
-    Take the complex conjugate of the data
+    Take the complex conjugate of the fid. Note that complex conjugate of the
+    fid is the equivalent of flipping the spectrum around the frequency axis.
 
     Parameters
     ----------
-    indat : FID object
-        Input data.
+    indat : pyFidA.FID object
+        Input spectrum.
 
     Returns
     -------
-    outdat : FID object
-        Output following conjugation.
+    outdat : pyFidA.FID object
+        Output spectrum following conjugation.
 
     """
-    conjfid=np.conj(indat.fids)
     outdat=indat.copy()
-    outdat.fids=conjfid
+    outdat.fids=np.conj(indat.fids)
     return outdat
 
-def op_dccorr(indat,mode,var1=None):
+def op_dccorr(indat,mode='p',var1=0):
+    """
+    Do a DC correction on the data in the frequency domain
+
+    Parameters
+    ----------
+    indat : pyFidA.FID object
+        Input spectrum.
+    mode : str
+        How to calculate the DC offset:
+            'p' - ppmrange mode where the DC offset is determined from the
+                spectrum in a particular frequency range.
+            'v' - value mode where the user has provided an offset to subtract.
+                In this mode, the function is equivalent to indat-var1, where 
+                var1 is a scalar float.
+        The default is 'p'.
+    var1 : 2-element list when mode='p' OR float when mode='v', optional
+        When mode='p', the frequency range [ppmmin,ppmmax] over which to 
+        calculate the DC offset. The default is None, which will use the ppm
+        values within 0.5 ppm of either end of the spectrum.
+        When mode='v', var1 is the scalar value of the DC offset to subtract.
+        The default is still None but will raise an error in this case since
+        a value is required.
+
+    Returns
+    -------
+    outdat : pyFidA.FID object
+        Output spectrum following DC correction.
+
+    """
     if mode=='p':
         if var1 is None: # No limits provided
-            # find the ppm of the maximum peak magnitude within a given range
-            dcOffset1=np.mean(indat.specs[(indat.ppm>max(indat.ppm)-0.5)*(indat.ppm<max(indat.ppm))])
-            dcOffset2=np.mean(indat.specs[(indat.ppm>min(indat.ppm))*(indat.ppm<min(indat.ppm)+0.5)])
-            dcOffset=np.mean([dcOffset1,dcOffset2])
+            which_pts=np.logical_and(indat.ppm>(np.amax(indat.ppm)-0.5),indat.ppm<(np.amin(indat.ppm)+0.5))
         else:
-            dcOffset=np.mean(indat.specs[(indat.ppm>var1[0])*(indat.ppm<var1[1])])
+            which_pts=np.logical_and(indat.ppm>var1[0],indat.ppm<var1[1])
+        # Want a single scalar for all points. So take the mean across all dimensions (axis=None for np.mean)
+        dcOffset=np.mean(indat.specs[which_pts,...])
     elif mode=='v':
         dcOffset=var1
     outdat=indat.copy()
@@ -1372,50 +1445,79 @@ def op_dccorr(indat,mode,var1=None):
     return outdat
 
 def op_downsamp(indat,dsFactor):
-    # Note that the effect of this function is basically to get just a portion of
-    # the spectrum back. But also some of the lower frequencies wrap back around
-    # to the higher frequencies (like aliasing)? (I checked and this happens in 
-    # Matlab, so it's not the implementation here. It's the expected output from 
-    # Matlab. So I'm not sure what the point of this function is. Seems like it 
-    # would be easier to just use op_freqrange or whatever. 
+    """
+    Decrease the time domain sampling rate by a factor dsFactor using nearest
+    neighbour interpolation. Note that this function mimics the Matlab fid-A
+    function, which can result in aliasing. To select a frequency range without 
+    the risk of aliasing, use op_freqrange.
+
+    Parameters
+    ----------
+    indat : pyFidA.FID object
+        Input spectrum.
+    dsFactor : int
+        Factor by which to divide the sampling rate of the fid.
+
+    Returns
+    -------
+    outdat : pyFidA.FID object
+        Output spectrum following downsampling.
+
+    """
     if indat.ndim>=2:
         # In Matlab this gives an error, but you could see cases to allow it to
         # work at least for averages
         print('WARNING: Expected FID object to have combined averages, subspecs and coils. Downsampling anyway.')
     
-    # Matlab uses a nearest neighbour interpolation. The description says 
-    # "by default" but there is no input argument that changes this so
-    # I have only implemented nearest neighbour here. (Python's resample options
-    # differ from the resample function in Matlab so any other interpolation would
-    # have to be implemented carefully if the intention is to match Matlab's output)
-    # Note also that the resample function called in Matlab uses integers so
-    # dsFactor must be an integer. In that case, it seems silly to use a nearest
-    # neighbour interpolator at all because you could just use the slicing notation
-    # on both indat.t and indat.fids, but here we are.
     interpfunc=interp1d(indat.t,indat.fids,kind='nearest',axis=0)
-    tnew=indat.t[::dsFactor]
-    newfid=interpfunc(tnew)
+    newfid=interpfunc(indat.t[::dsFactor])
     outdat=indat.copy()
     outdat.fids=newfid
     outdat.spectralwidth=indat.spectralwidth/dsFactor
-    # Everything else (dwell time, etc) should be calculated automatically
+    # Everything else (dwell time, new time vector, etc) should be calculated automatically
     outdat.flags['downsampled']=True
     return outdat
     
 @alter_return_args
 def op_ecc_klose(indat,inw):
-    # Not sure if this was complete? It seems so much more straightforward than the op_ecc
-    if 'coils' not in inw or inw.averages!=1 or inw.subspecs!=1:
-        raise FidAException('ERROR: Must combine receivers, averages and subspecs prior to running ecc!! Aborting!!')
-    # save the phase 
+    """
+    Perform an eddy current correction by subtracting the phase of the water 
+    FID, as suggested by Klose et al.
+
+    Parameters
+    ----------
+    indat : pyFidA.FID object
+        Water suppressed input spectrum. Can have multiple dimensions.
+    inw : pyFidA.FID object
+        Water unsuppressed input spectrum. Must be 1D.
+
+    Raises
+    ------
+    FidAException
+        Error when inw is not a 1D spectrum.
+
+    Returns
+    -------
+    outdat : pyFidA.FID object
+        Water suppressed output spectrum following eddy current correction.
+    outw : pyFidA.FID object
+        Water unsuppressed output spectrum following eddy current correction.
+
+    """
+    if inw.ndim>1:
+        raise FidAException('ERROR: inw can only be 1D in order to run ecc! Combine receivers, averages, subspecs, etc. first. Aborting!!')
+    # Extract the time-dependent phase from the unsuppressed water fid. Note inph will be in rads.
     inph=phase(inw.fids)
-    # Now subtract the line from the spline to get the eddy current related phase offset
-    ecphase_rep=np.transpose(np.tile(inph,list(indat.sz[1:][::-1])+[1]))
+    inph=inph-inph[0] # This should replace the op_addphase step from Matlab fid-A after phase factor multiplication
+    # Expand the phase to match the size of indat.sz if necessary
+    if indat.ndim==1:
+        ecphase_rep=inph
+    else:
+        ecphase_rep=np.transpose(np.tile(inph,list(indat.sz[1:][::-1])+[1]))
     # Now apply the eddy current correction to both the water suppressed and the
     # water unsuppressed data
     outdat=indat.copy()
     outdat.fids=outdat.fids*np.exp(-1j*ecphase_rep)
-    outdat=op_addphase(outdat,180*ecphase_rep[0]/np.pi)
     outw=inw.copy()
     outw.fids=outw.fids*np.exp(-1j*inph)
     outw=op_addphase(outw,180*inph[0]/np.pi)
@@ -1623,7 +1725,7 @@ def op_getcoilcombos(indat,phasept=0,mode='w'):
         Point of fid to use for phase estimation and amplitude when mode='w'. 
         The default is 0.
     mode : char, optional
-        Method for estiamting the coil weights and phases if not provided in 
+        Method for estimating the coil weights and phases if not provided in 
         coilcombos. Can be:
             'w' - performs amplitude weighting of channels based on the max 
                 signal of each coil channel
