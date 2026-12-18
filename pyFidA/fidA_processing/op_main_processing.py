@@ -1141,10 +1141,11 @@ def op_autophase(indat,ppmmin=4.4,ppmmax=4.8,ph_init=0,new_method=False,tmax=0.5
     Parameters
     ----------
     indat : pyFidA.FID object
-        Input data to be phased. Multiple averages are allowed. For multiple
-        subspecs, one subspec will be used to calculate the the phase and the
-        results applied to all subspecs. No other additional dimensions are 
-        allowed.
+        Input data to be phased. Multiple averages are allowed - phase will be
+        calculated using the average spectrum and the result applied to 
+        individual averages. For multiple subspecs, one subspec will be used to 
+        calculate the phase and the results applied to all subspecs. No other 
+        additional dimensions are allowed.
     ppmmin : float, optional
         Minimum of the ppm search range. The default is 4.4.
     ppmmax : float, optional
@@ -1169,7 +1170,7 @@ def op_autophase(indat,ppmmin=4.4,ppmmax=4.8,ph_init=0,new_method=False,tmax=0.5
     Raises
     ------
     FidAException
-        DESCRIPTION.
+        indat has dimensions other than averages and/or subspecs.
 
     Returns
     -------
@@ -1179,14 +1180,6 @@ def op_autophase(indat,ppmmin=4.4,ppmmax=4.8,ph_init=0,new_method=False,tmax=0.5
         The phase shift (in degrees) that was applied.
 
     """
-    # It is possible to generalize this function to allow multiple dimensions, 
-    # but it is less clear what the most sensible autophase decision is. Subsequent
-    # averages should generally have the same phase correction, for example.
-    # If there are differences in phase between averages, probably you would use
-    # op_alignAverages() instead. So I have allowed indat to have multiple 
-    # averages but the phase is only calculated for the average spectrum (the
-    # phase function is only designed for 1D data) and then applied that phase
-    # to all averages.
     
     if 'averages' in indat:
         print('Multiple averages detected. Estimating phase for averaged data and applying to all averages.')
@@ -1200,14 +1193,12 @@ def op_autophase(indat,ppmmin=4.4,ppmmax=4.8,ph_init=0,new_method=False,tmax=0.5
             raise FidAException('ERROR: Cannot operate on data with extras dimension! ABORTING!!')
         if avdat.ndim==2 and 'subspecs' in avdat:
             if dimNum is None:
-                print('WARNING: No dimNum entered for subspectra selection. Autophasing the 0th subspec')
+                print('WARNING: No dimNum entered for subspectra selection. Phase will be calculated using 0th subspec.')
                 dimNum=0
             avdat=avdat[:,dimNum]
         else:
             raise FidAException('ERROR: Cannot do autophase on data with these dimensions. {:s}'.format(str(indat)))
-    # Note that avdat should only ever be 1D. Either it was 1D to start with,
-    # became 1D after averaging, or became 1D after subspec selection (possibly 
-    # which may itself have come after averaging)
+    # With these checks, avdat now must be 1D.
     if not indat.flags['zeropadded']:
         in_zp=op_zeropad(avdat,10)
     else:
@@ -1218,11 +1209,11 @@ def op_autophase(indat,ppmmin=4.4,ppmmax=4.8,ph_init=0,new_method=False,tmax=0.5
         xdata=in_zp.t[:maxpt]
         phase_part=np.unwrap(np.angle(in_zp.fids[:maxpt]))
         phase_p=np.polyfit(xdata,phase_part,deg=1)
-        phase_yfunc=np.poly1d(phase_p)
-        phase_yFit=phase_yfunc(xdata)
         fshift=phase_p[0]/2/np.pi/(indat.txfreq/1e6)
         ph0=-1*phase_p[1]*180/np.pi
         if show_plots:
+            phase_yfunc=np.poly1d(phase_p)
+            phase_yFit=phase_yfunc(xdata)
             f2,ax2=plt.subplots(1,1)
             ax2.plot(xdata,phase_part,'o')
             ax2.plot(xdata,phase_yFit,'-')
@@ -1231,15 +1222,9 @@ def op_autophase(indat,ppmmin=4.4,ppmmax=4.8,ph_init=0,new_method=False,tmax=0.5
         in_zp=op_freqrange(in_zp,ppmmin,ppmmax)
         ppmindex=np.argmax(np.abs(in_zp.specs))
         ph0=-1*phase(in_zp.specs[ppmindex])*180/np.pi
-    # Now apply to all averages of initial input data (or selected subspec of it)
+    # Now apply to all averages and/or subspecs of initial input data
     phShft=ph_init+ph0
-    if 'subspecs' in indat:
-        whichslice=[slice(None)]*indat.ndim
-        whichslice[indat.dims['subspecs']]=dimNum
-        outdat=indat.copy()
-        outdat[tuple(whichslice)]=op_addphase(indat[tuple(whichslice)],phShft)
-    else:
-        outdat=op_addphase(indat,phShft)
+    outdat=op_addphase(indat,phShft)
     return outdat,phShft
 
 def op_averaging(indat):
@@ -1248,14 +1233,13 @@ def op_averaging(indat):
 
     Parameters
     ----------
-    indat : pyFidA.FID
+    indat : pyFidA.FID object
         Input fid/spectra to be averaged.
 
     Returns
     -------
-    outdat : pyFidA.FID
-        Averaged fid/spectra. The 'averages' dimension is now removed from the
-        pyFidA.FID object.
+    outdat : pyFidA.FID object
+        Averaged fid/spectra.
 
     """
     if indat.averages<2:

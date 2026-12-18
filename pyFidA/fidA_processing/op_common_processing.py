@@ -88,7 +88,9 @@ def add_phase1(invec,ppm,timeShift,ppm0=4.65,B0=7,nucleus='1H'):
     f=(ppm-ppm0)*GAMMA_DICT[nucleus.upper()]*B0
     # f is in Hz and timeshift in s, so multiplyling them gives result in 
     # cycles. Multiply by 2*pi to get phase in radians
-    phased_spec=(invec.T*np.exp(-1j*f*timeShift*2*np.pi)).T
+    # Tranpose so that multiplication will broadcast if necessary (for mulit-
+    # dimensional invec). Then transpose back so end result matches invec shape.
+    phased_spec=(invec.transpose()*np.exp(-1j*f*timeShift*2*np.pi)).transpose()
     return phased_spec
 
 def op_addphase(indat,ph0,ph1=0,ppm0=4.65,suppress_plot=True):
